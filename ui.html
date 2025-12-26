@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      padding: 0;
+      margin: 0;
+      background: #ffffff;
+      color: #333333;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    .container {
+      padding: 24px;
+      min-height: 300px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    h2 {
+      margin: 0 0 16px 0;
+      font-size: 16px;
+      font-weight: 600;
+      color: #0d0d0d;
+      letter-spacing: -0.01em;
+    }
+
+    .info-section {
+      margin-bottom: 24px;
+    }
+
+    .info-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      background: #f5f5f5;
+      border-radius: 8px;
+      margin-bottom: 8px;
+      font-size: 13px;
+    }
+
+    .info-label {
+      font-weight: 500;
+      color: #666666;
+    }
+
+    .info-value {
+      font-weight: 600;
+      color: #0d0d0d;
+    }
+
+    .status-card {
+      background: #ffffff;
+      border: 1px solid #e8e8e8;
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+
+    .status-text {
+      font-size: 13px;
+      line-height: 20px;
+      color: #666666;
+      margin-bottom: 12px;
+    }
+
+    .progress-container {
+      position: relative;
+      height: 6px;
+      background: #e8e8e8;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+
+    .progress-bar {
+      height: 100%;
+      background: linear-gradient(90deg, #18A0FB 0%, #0D86E8 100%);
+      width: 0%;
+      transition: width 0.3s ease;
+      border-radius: 3px;
+    }
+
+    .button-primary {
+      width: 100%;
+      padding: 12px 20px;
+      background: #18A0FB;
+      color: #ffffff;
+      border: none;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+      letter-spacing: -0.01em;
+    }
+
+    .button-primary:hover:not(:disabled) {
+      background: #0D86E8;
+      box-shadow: 0 2px 6px rgba(24, 160, 251, 0.3);
+      transform: translateY(-1px);
+    }
+
+    .button-primary:active:not(:disabled) {
+      background: #0B75D4;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+      transform: translateY(0);
+    }
+
+    .button-primary:disabled {
+      background: #e0e0e0;
+      color: #999999;
+      cursor: not-allowed;
+      box-shadow: none;
+    }
+
+    .divider {
+      height: 1px;
+      background: #e8e8e8;
+      margin: 24px 0;
+    }
+
+    .hint-text {
+      font-size: 12px;
+      color: #999999;
+      text-align: center;
+      margin-top: 12px;
+      line-height: 16px;
+    }
+
+    .icon-check {
+      display: inline-block;
+      width: 16px;
+      height: 16px;
+      margin-right: 6px;
+      vertical-align: middle;
+      fill: #18A0FB;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="info-section">
+      <div class="info-item">
+        <span class="info-label">Usage</span>
+        <span class="info-value">Select multiple nodes (largest = template)</span>
+      </div>
+    </div>
+
+    <div class="status-card">
+      <div class="status-text" id="status">Ready, click start button</div>
+      <div class="progress-container">
+        <div class="progress-bar" id="progress"></div>
+      </div>
+    </div>
+
+    <button class="button-primary" id="startBtn" onclick="startMatching()">
+      Start Matching
+    </button>
+
+    <div class="hint-text" id="hint">
+      Select at least 2 nodes to start matching
+    </div>
+  </div>
+
+  <script>
+    // ============ Template Matching Algorithm ============
+
+    /**
+     * Load image from PNG byte array and get ImageData
+     */
+    function loadImageData(bytes) {
+      return new Promise((resolve, reject) => {
+        const blob = new Blob([new Uint8Array(bytes)], { type: 'image/png' });
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.width;
+          canvas.height = img.height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          URL.revokeObjectURL(url);
+          resolve(imageData);
+        };
+
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          reject(new Error('Failed to load image'));
+        };
+
+        img.src = url;
+      });
+    }
+
+    /**
+     * Perform template matching within specified range (core algorithm)
+     */
+    function findMaterialPositionInRange(
+      renderImage,
+      materialImage,
+      startX,
+      startY,
+      endX,
+      endY,
+      options = {}
+    ) {
+      const { maxSampleCount, minSimilarity = 0, returnAll = false } = options;
+      const renderWidth = renderImage.width;
+      const renderData = renderImage.data;
+
+      const materialWidth = materialImage.width;
+      const materialHeight = materialImage.height;
+      const materialData = materialImage.data;
+
+      // Precompute valid pixel positions for material (alpha > 0)
+      const materialPixels = [];
+      for (let y = 0; y < materialHeight; y++) {
+        for (let x = 0; x < materialWidth; x++) {
+          const alphaIndex = (y * materialWidth + x) * 4 + 3;
+          if (materialData[alphaIndex] === 255) {
+            // Only store opaque pixel positions and colors
+            const pixelIndex = (y * materialWidth + x) * 4;
+            materialPixels.push({
+              x,
+              y,
+              r: materialData[pixelIndex],
+              g: materialData[pixelIndex + 1],
+              b: materialData[pixelIndex + 2],
+            });
+          }
+        }
+      }
+
+      // If no valid pixels, return not found
+      if (materialPixels.length === 0) {
+        return [{ x: -1, y: -1, similarity: 0 }];
+      }
+
+      // Sample material pixels based on configuration
+      let sampledPixels = materialPixels;
+      if (maxSampleCount && materialPixels.length > maxSampleCount) {
+        // Uniform sampling: take every nth pixel
+        const step = Math.ceil(materialPixels.length / maxSampleCount);
+        sampledPixels = [];
+        for (let i = 0; i < materialPixels.length; i += step) {
+          sampledPixels.push(materialPixels[i]);
+        }
+        console.log(
+          `[Sampling] Material pixels: ${materialPixels.length} -> Sampled: ${sampledPixels.length} (step: ${step})`
+        );
+      }
+
+      const totalPixels = sampledPixels.length;
+
+      // Boundary check: ensure search range is valid
+      const searchWidth = renderWidth - materialWidth;
+      const clampedStartX = Math.max(0, Math.min(startX, searchWidth));
+      const clampedEndX = Math.max(clampedStartX, Math.min(endX, searchWidth));
+
+      const searchHeight = renderImage.height - materialHeight;
+      const clampedStartY = Math.max(0, Math.min(startY, searchHeight));
+      const clampedEndY = Math.max(clampedStartY, Math.min(endY, searchHeight));
+
+      // Collect all matching results
+      const matches = [];
+      let bestMatch = {
+        x: -1,
+        y: -1,
+        minDifference: Infinity,
+        similarity: 0,
+      };
+
+      // Iterate through all possible positions within range
+      for (let renderY = clampedStartY; renderY <= clampedEndY; renderY++) {
+        for (let renderX = clampedStartX; renderX <= clampedEndX; renderX++) {
+          let totalDifference = 0;
+
+          // Check all valid material pixels, calculate color difference
+          for (const pixel of sampledPixels) {
+            const renderPixelX = renderX + pixel.x;
+            const renderPixelY = renderY + pixel.y;
+
+            const renderIndex = (renderPixelY * renderWidth + renderPixelX) * 4;
+            const renderR = renderData[renderIndex];
+            const renderG = renderData[renderIndex + 1];
+            const renderB = renderData[renderIndex + 2];
+
+            // Calculate Manhattan distance (color difference)
+            const dr = Math.abs(renderR - pixel.r);
+            const dg = Math.abs(renderG - pixel.g);
+            const db = Math.abs(renderB - pixel.b);
+            totalDifference += dr + dg + db;
+
+            // Early termination: stop if accumulated difference exceeds current best
+            if (!returnAll && totalDifference >= bestMatch.minDifference) {
+              break;
+            }
+          }
+
+          // Calculate similarity (based on maximum possible difference 765 * pixel count)
+          const maxPossibleDiff = 765 * totalPixels;
+          const similarity = 1 - totalDifference / maxPossibleDiff;
+
+          // If similarity threshold is met, record result
+          if (similarity >= minSimilarity) {
+            matches.push({
+              x: renderX,
+              y: renderY,
+              similarity: similarity,
+            });
+          }
+
+          // Update best match (minimum difference)
+          if (totalDifference < bestMatch.minDifference) {
+            bestMatch = {
+              x: renderX,
+              y: renderY,
+              minDifference: totalDifference,
+              similarity: similarity,
+            };
+          }
+        }
+      }
+
+      // Return results based on configuration
+      if (returnAll) {
+        // Sort by similarity in descending order
+        matches.sort((a, b) => b.similarity - a.similarity);
+        return matches;
+      } else {
+        // Only return best match
+        return [
+          {
+            x: bestMatch.x,
+            y: bestMatch.y,
+            similarity: bestMatch.similarity,
+          },
+        ];
+      }
+    }
+
+    /**
+     * Original full-image search function
+     */
+    function findMaterialPosition(renderImage, materialImage, options = {}) {
+      const searchWidth = renderImage.width - materialImage.width;
+      const searchHeight = renderImage.height - materialImage.height;
+
+      return findMaterialPositionInRange(
+        renderImage,
+        materialImage,
+        0,
+        0,
+        searchWidth,
+        searchHeight,
+        options
+      );
+    }
+
+    // ============ Main Logic ============
+
+    function updateStatus(message, progress = null) {
+      const statusEl = document.getElementById('status');
+      const progressBar = document.getElementById('progress');
+      const hintEl = document.getElementById('hint');
+
+      statusEl.textContent = message;
+
+      if (progress !== null) {
+        progressBar.style.width = progress + '%';
+      }
+
+      // Update hint text based on status
+      if (message.includes('complete')) {
+        hintEl.textContent = 'You can continue to select nodes for matching';
+      } else if (message.includes('matching')) {
+        hintEl.textContent = 'Processing, please wait...';
+      } else {
+        hintEl.textContent = 'Select at least 2 nodes to start matching';
+      }
+    }
+
+    function setButtonEnabled(enabled) {
+      const btn = document.getElementById('startBtn');
+      btn.disabled = !enabled;
+      btn.textContent = enabled ? 'Start Matching' : 'Matching...';
+    }
+
+    // Start matching (triggered by button)
+    function startMatching() {
+      setButtonEnabled(false);
+      updateStatus('Preparing...', 0);
+      parent.postMessage({ pluginMessage: { type: 'start-match' } }, '*');
+    }
+
+    // Listen for messages from Figma plugin
+    window.onmessage = async (event) => {
+      const msg = event.data.pluginMessage;
+
+      if (msg.type === 'match-error') {
+        // Re-enable button on matching error
+        setButtonEnabled(true);
+      } else if (msg.type === 'match-template') {
+        try {
+          updateStatus(`Loading images... (1 template, ${msg.materialImages.length} materials)`, 10);
+
+          // Load template image data
+          const renderImageData = await loadImageData(new Uint8Array(msg.renderImage));
+
+          // Load all material image data
+          const materialImageDataList = await Promise.all(
+            msg.materialImages.map(material => loadImageData(new Uint8Array(material.bytes)))
+          );
+
+          updateStatus(`Performing template matching... (${msg.materialImages.length} materials total)`, 30);
+
+          // Perform matching for each material image
+          const results = [];
+          let totalSimilarity = 0;
+          let totalDuration = 0;
+
+          for (let i = 0; i < msg.materialImages.length; i++) {
+            const materialInfo = msg.materialImages[i];
+            const materialImageData = materialImageDataList[i];
+
+            // Update progress
+            const progress = 30 + (i / msg.materialImages.length) * 60;
+            updateStatus(`Matching material ${i + 1}/${msg.materialImages.length}...`, progress);
+
+            // Perform template matching
+            const startTime = performance.now();
+            const matchResults = findMaterialPosition(renderImageData, materialImageData, {
+              maxSampleCount: 100, // Limit sample count for performance
+              minSimilarity: 0.7, // Minimum similarity threshold
+              returnAll: false,
+            });
+            const endTime = performance.now();
+
+            const bestMatch = matchResults[0];
+            const duration = Math.round(endTime - startTime);
+
+            results.push({
+              nodeId: materialInfo.id,
+              result: bestMatch,
+              duration: duration,
+            });
+
+            if (bestMatch.x >= 0 && bestMatch.y >= 0) {
+              totalSimilarity += bestMatch.similarity;
+            }
+
+            totalDuration += duration;
+          }
+
+          updateStatus('Matching complete!', 100);
+
+          // Calculate average similarity (only for successful matches)
+          const successCount = results.filter(r => r.result.x >= 0 && r.result.y >= 0).length;
+          const averageSimilarity = successCount > 0 ? totalSimilarity / successCount : 0;
+
+          // Send matching results back to Figma
+          parent.postMessage({
+            pluginMessage: {
+              type: 'match-complete',
+              success: true,
+              results: results,
+              renderNodeId: msg.renderNodeId,
+              renderNodePosition: msg.renderNodePosition,
+              averageSimilarity: averageSimilarity,
+            }
+          }, '*');
+
+          // Re-enable button, allow matching again
+          setButtonEnabled(true);
+
+        } catch (error) {
+          console.error('Matching failed:', error);
+          updateStatus('Matching failed: ' + error.message, 0);
+          setButtonEnabled(true);
+          parent.postMessage({
+            pluginMessage: {
+              type: 'match-complete',
+              success: false,
+              error: error.message,
+            }
+          }, '*');
+        }
+      }
+    };
+
+    // Initialize
+    updateStatus('Ready', 0);
+    setButtonEnabled(true);
+  </script>
+</body>
+</html>
